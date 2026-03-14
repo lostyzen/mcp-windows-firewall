@@ -14,11 +14,11 @@ use windows_wfp::engine::WfpEngine;
 #[derive(Parser)]
 #[command(name = "mcp-windows-firewall", about = "MCP server for Windows Firewall (WFP)")]
 struct Cli {
-    /// Transport mode: "stdio" or "sse"
+    /// Transport mode: "stdio" or "http"
     #[arg(long, default_value = "stdio")]
     transport: String,
 
-    /// Port for SSE transport (default: 3100)
+    /// Port for HTTP transport (default: 3100)
     #[arg(long, default_value_t = 3100)]
     port: u16,
 }
@@ -48,8 +48,8 @@ async fn main() -> Result<()> {
 
     match cli.transport.as_str() {
         "stdio" => run_stdio(engine).await,
-        "sse" => run_sse(engine, cli.port).await,
-        other => anyhow::bail!("Unknown transport: {other}. Use 'stdio' or 'sse'"),
+        "http" => run_http(engine, cli.port).await,
+        other => anyhow::bail!("Unknown transport: {other}. Use 'stdio' or 'http'"),
     }
 }
 
@@ -65,18 +65,19 @@ async fn run_stdio(engine: WfpEngine) -> Result<()> {
     Ok(())
 }
 
-async fn run_sse(engine: WfpEngine, port: u16) -> Result<()> {
+async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
     use axum::Router;
     use rmcp::transport::streamable_http_server::{
         session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
     };
     use tokio_util::sync::CancellationToken;
 
-    drop(engine); // Each SSE session opens its own WfpEngine
+    drop(engine); // Each HTTP session opens its own WfpEngine
     let ct = CancellationToken::new();
 
     let config = StreamableHttpServerConfig {
-        stateful_mode: true,
+        stateful_mode: false,
+        json_response: true,
         cancellation_token: ct.clone(),
         ..Default::default()
     };
@@ -101,7 +102,7 @@ async fn run_sse(engine: WfpEngine, port: u16) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
 
     info!("MCP server listening on http://{addr}/mcp");
-    info!("Configure Claude Code with: \"type\": \"sse\", \"url\": \"http://{addr}/mcp\"");
+    info!("Configure Claude Code with: \"type\": \"http\", \"url\": \"http://{addr}/mcp\"");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(async move { ct.cancelled().await })
