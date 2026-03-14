@@ -2,14 +2,31 @@ mod server;
 mod tools;
 mod wfp_helpers;
 
+use std::sync::Arc;
+
 use anyhow::Result;
-use rmcp::{transport::stdio, ServiceExt};
+use clap::Parser;
+use rmcp::ServiceExt;
 use server::FirewallServer;
 use tracing::info;
 use windows_wfp::engine::WfpEngine;
 
+#[derive(Parser)]
+#[command(name = "mcp-windows-firewall", about = "MCP server for Windows Firewall (WFP)")]
+struct Cli {
+    /// Transport mode: "stdio" or "sse"
+    #[arg(long, default_value = "stdio")]
+    transport: String,
+
+    /// Port for SSE transport (default: 3100)
+    #[arg(long, default_value_t = 3100)]
+    port: u16,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    let cli = Cli::parse();
+
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(false)
@@ -29,12 +46,66 @@ async fn main() -> Result<()> {
 
     info!("WFP engine session opened");
 
+    match cli.transport.as_str() {
+        "stdio" => run_stdio(engine).await,
+        "sse" => run_sse(engine, cli.port).await,
+        other => anyhow::bail!("Unknown transport: {other}. Use 'stdio' or 'sse'"),
+    }
+}
+
+async fn run_stdio(engine: WfpEngine) -> Result<()> {
     let server = FirewallServer::new(engine);
-    let service = server.serve(stdio()).await?;
+    let service = server.serve(rmcp::transport::stdio()).await?;
 
     info!("MCP server running on stdio");
 
     service.waiting().await?;
+
+    info!("MCP server shutdown");
+    Ok(())
+}
+
+async fn run_sse(engine: WfpEngine, port: u16) -> Result<()> {
+    use axum::Router;
+    use rmcp::transport::streamable_http_server::{
+        session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    drop(engine); // Each SSE session opens its own WfpEngine
+    let ct = CancellationToken::new();
+
+    let config = StreamableHttpServerConfig {
+        stateful_mode: true,
+        cancellation_token: ct.clone(),
+        ..Default::default()
+    };
+
+    let service = StreamableHttpService::new(
+        move || {
+            let new_engine = WfpEngine::new().map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("Failed to open WFP engine: {e}"),
+                )
+            })?;
+            Ok(FirewallServer::new(new_engine))
+        },
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+
+    let app = Router::new().route_service("/mcp", service);
+
+    let addr = format!("127.0.0.1:{port}");
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+
+    info!("MCP server listening on http://{addr}/mcp");
+    info!("Configure Claude Code with: \"type\": \"sse\", \"url\": \"http://{addr}/mcp\"");
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move { ct.cancelled().await })
+        .await?;
 
     info!("MCP server shutdown");
     Ok(())
