@@ -2,15 +2,14 @@ use std::sync::{Arc, Mutex};
 
 use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{
-    CallToolResult, Content, ErrorData as McpError, ServerCapabilities, ServerInfo,
-};
+use rmcp::model::{CallToolResult, Content, ErrorData as McpError, ServerCapabilities, ServerInfo};
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use serde_json::json;
 use windows_wfp::{FilterEnumerator, WfpEngine};
 
 use crate::tools::count_filters::CountFiltersParams;
 use crate::tools::get_app_filters::GetAppFiltersParams;
+use crate::tools::get_filter_by_id::GetFilterByIdParams;
 use crate::tools::list_filters::ListFiltersParams;
 use crate::wfp_helpers::{
     filter_info_to_output, matches_action, matches_app_path, matches_direction,
@@ -25,12 +24,12 @@ pub struct FirewallServer {
 #[tool_handler]
 impl ServerHandler for FirewallServer {
     fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(
-                "Windows Firewall (WFP) read-only inspector. \
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+            "Windows Firewall (WFP) read-only inspector. \
                  Use list_filters to browse rules, count_filters for a quick count, \
-                 and get_app_filters to find rules for a specific application.",
-            )
+                 and get_app_filters to find rules for a specific application. \
+                 Use get_filter_by_id to retrieve details for a specific filter by its ID.",
+        )
     }
 }
 
@@ -43,7 +42,9 @@ impl FirewallServer {
         }
     }
 
-    #[tool(description = "List active WFP firewall filters with optional filtering by direction, action, or application path")]
+    #[tool(
+        description = "List active WFP firewall filters with optional filtering by direction, action, or application path"
+    )]
     async fn list_filters(
         &self,
         Parameters(params): Parameters<ListFiltersParams>,
@@ -132,6 +133,37 @@ impl FirewallServer {
             .collect();
 
         let json = serde_json::to_string_pretty(&results).map_err(|e| {
+            McpError::internal_error(format!("JSON serialization error: {e}"), None)
+        })?;
+
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(description = "Get details of a specific WFP firewall filter by its ID")]
+    async fn get_filter_by_id(
+        &self,
+        Parameters(params): Parameters<GetFilterByIdParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let output = {
+            let engine = self.engine.lock().map_err(|e| {
+                McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+            })?;
+            let filters = FilterEnumerator::all(&engine).map_err(|e| {
+                McpError::internal_error(format!("Failed to enumerate filters: {e}"), None)
+            })?;
+            let filter = filters
+                .iter()
+                .find(|f| f.id == params.filter_id)
+                .ok_or_else(|| {
+                    McpError::internal_error(
+                        format!("Filter with ID {} not found", params.filter_id),
+                        None,
+                    )
+                })?;
+            filter_info_to_output(filter)
+        };
+
+        let json = serde_json::to_string_pretty(&output).map_err(|e| {
             McpError::internal_error(format!("JSON serialization error: {e}"), None)
         })?;
 
