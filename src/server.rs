@@ -5,14 +5,16 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Content, ErrorData as McpError, ServerCapabilities, ServerInfo};
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use serde_json::json;
-use windows_wfp::{FilterEnumerator, WfpEngine};
+use windows_wfp::{FilterEnumerator, WfpEngine, WfpEventSubscription};
 
 use crate::tools::count_filters::CountFiltersParams;
 use crate::tools::get_app_filters::GetAppFiltersParams;
 use crate::tools::get_filter_by_id::GetFilterByIdParams;
 use crate::tools::list_filters::ListFiltersParams;
+use crate::tools::monitor_events::MonitorEventsParams;
 use crate::wfp_helpers::{
     filter_info_to_output, matches_action, matches_app_path, matches_direction,
+    network_event_to_output, MonitorEventOutput,
 };
 
 #[derive(Clone)]
@@ -28,7 +30,8 @@ impl ServerHandler for FirewallServer {
             "Windows Firewall (WFP) read-only inspector. \
                  Use list_filters to browse rules, count_filters for a quick count, \
                  and get_app_filters to find rules for a specific application. \
-                 Use get_filter_by_id to retrieve details for a specific filter by its ID.",
+                 Use get_filter_by_id to retrieve details for a specific filter by its ID. \
+                 Use monitor_events to stream WFP network events (drops/allows) in real time.",
         )
     }
 }
@@ -164,6 +167,39 @@ impl FirewallServer {
         };
 
         let json = serde_json::to_string_pretty(&output).map_err(|e| {
+            McpError::internal_error(format!("JSON serialization error: {e}"), None)
+        })?;
+
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(description = "Monitor WFP network events (drops/allows) for a given duration")]
+    async fn monitor_events(
+        &self,
+        Parameters(params): Parameters<MonitorEventsParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let duration_secs = params.duration_secs.unwrap_or(30).max(1) as u64;
+
+        let events = {
+            let engine = self.engine.lock().map_err(|e| {
+                McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+            })?;
+            let subscription = WfpEventSubscription::new(&engine).map_err(|e| {
+                McpError::internal_error(format!("Failed to subscribe to WFP events: {e}"), None)
+            })?;
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(duration_secs);
+            let mut collected: Vec<MonitorEventOutput> = Vec::new();
+            while std::time::Instant::now() < deadline {
+                if let Ok(event) = subscription.try_recv() {
+                    collected.push(network_event_to_output(&event));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            collected
+        };
+
+        let json = serde_json::to_string_pretty(&events).map_err(|e| {
             McpError::internal_error(format!("JSON serialization error: {e}"), None)
         })?;
 
