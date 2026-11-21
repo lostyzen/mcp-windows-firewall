@@ -6,8 +6,7 @@ use rmcp::model::{CallToolResult, Content, ErrorData as McpError, ServerCapabili
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use serde_json::json;
 use windows_wfp::{
-    Action, Direction, FilterBuilder, FilterEnumerator, FilterRule, FilterWeight, WfpEngine,
-    WfpEventSubscription,
+    Action, Direction, FilterBuilder, FilterEnumerator, FilterRule, WfpEngine, WfpEventSubscription,
 };
 
 use crate::tools::add_filter::{build_rule, AddFilterParams};
@@ -190,24 +189,36 @@ impl FirewallServer {
     ) -> Result<CallToolResult, McpError> {
         let duration_secs = params.duration_secs.unwrap_or(30).max(1) as u64;
 
-        let events = {
-            let engine = self.engine.lock().map_err(|e| {
-                McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
-            })?;
-            let subscription = WfpEventSubscription::new(&engine).map_err(|e| {
-                McpError::internal_error(format!("Failed to subscribe to WFP events: {e}"), None)
-            })?;
-            let deadline =
-                std::time::Instant::now() + std::time::Duration::from_secs(duration_secs);
-            let mut collected: Vec<MonitorEventOutput> = Vec::new();
-            while std::time::Instant::now() < deadline {
-                if let Ok(event) = subscription.try_recv() {
-                    collected.push(network_event_to_output(&event));
+        let events =
+            tokio::task::spawn_blocking(move || -> Result<Vec<MonitorEventOutput>, McpError> {
+                let engine = WfpEngine::new().map_err(|e| {
+                    McpError::internal_error(
+                        format!("Failed to open WFP engine session: {e}"),
+                        None,
+                    )
+                })?;
+                let subscription = WfpEventSubscription::new(&engine).map_err(|e| {
+                    McpError::internal_error(
+                        format!("Failed to subscribe to WFP events: {e}"),
+                        None,
+                    )
+                })?;
+                let deadline =
+                    std::time::Instant::now() + std::time::Duration::from_secs(duration_secs);
+                let mut collected: Vec<MonitorEventOutput> = Vec::new();
+                while std::time::Instant::now() < deadline {
+                    if let Ok(event) = subscription.try_recv() {
+                        collected.push(network_event_to_output(&event));
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            collected
-        };
+                Ok(collected)
+            })
+            .await
+            .map_err(|e| {
+                McpError::internal_error(format!("Monitoring task failed: {e}"), None)
+            })??;
 
         let json = serde_json::to_string_pretty(&events).map_err(|e| {
             McpError::internal_error(format!("JSON serialization error: {e}"), None)
@@ -325,6 +336,7 @@ impl FirewallServer {
         Parameters(params): Parameters<RestoreRulesParams>,
     ) -> Result<CallToolResult, McpError> {
         let mut added = 0u32;
+        let mut rejected = 0u32;
         for f in &params.filters {
             let direction = if f.direction.as_deref() == Some("inbound") {
                 Direction::Inbound
@@ -340,29 +352,35 @@ impl FirewallServer {
             } else {
                 continue;
             };
-            let weight = if f.weight >= FilterWeight::UserBlock.value() {
-                FilterWeight::UserBlock
-            } else if f.weight >= FilterWeight::UserPermit.value() {
-                FilterWeight::UserPermit
-            } else if f.weight >= FilterWeight::DefaultPermit.value() {
-                FilterWeight::DefaultPermit
-            } else {
-                FilterWeight::DefaultBlock
-            };
-            let mut rule = FilterRule::new(f.name.clone(), direction, action).with_weight(weight);
+            // A backup record is only faithfully restorable when the original
+            // conditions are known: unrestricted filters, or app-scoped filters
+            // whose only condition was the application path itself.
+            let reconstructible =
+                f.num_conditions == 0 || (f.app_path.is_some() && f.num_conditions == 1);
+            if !reconstructible {
+                rejected += 1;
+                continue;
+            }
+            let mut rule =
+                FilterRule::new(f.name.clone(), direction, action).with_raw_weight(f.weight);
             if let Some(ref path) = f.app_path {
                 rule = rule.with_app_path(path.clone());
             }
             let engine = self.engine.lock().map_err(|e| {
                 McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
             })?;
-            if FilterBuilder::add_filter(&engine, &rule).is_ok() {
-                added += 1;
-            }
+            FilterBuilder::add_filter(&engine, &rule).map_err(|e| {
+                McpError::internal_error(
+                    format!("Failed to restore filter '{}': {e}", f.name),
+                    None,
+                )
+            })?;
+            added += 1;
         }
 
         let json = serde_json::to_string_pretty(&serde_json::json!({
             "restored": added,
+            "rejected": rejected,
             "total": params.filters.len(),
         }))
         .map_err(|e| McpError::internal_error(format!("JSON serialization error: {e}"), None))?;

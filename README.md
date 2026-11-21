@@ -55,6 +55,10 @@ claude mcp add --transport http --scope user windows-firewall http://127.0.0.1:3
 > **Note:** The MCP client must run the server in an elevated (admin) terminal (stdio),
 > or the server must be launched from an administrator terminal (HTTP).
 
+> **Note:** When using the HTTP transport, the server requires a bearer token set via the
+> `WFP_MCP_API_KEY` environment variable. The MCP client must send it as
+> `Authorization: Bearer <token>` on requests to the `/mcp` endpoint.
+
 ## License
 
 GPL-2.0

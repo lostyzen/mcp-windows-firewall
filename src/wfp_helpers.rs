@@ -168,6 +168,7 @@ pub fn network_event_to_output(event: &NetworkEvent) -> MonitorEventOutput {
 #[derive(Debug, Clone, Serialize)]
 pub struct Conflict {
     pub app_path: Option<String>,
+    pub layer: String,
     pub block_filter_id: u64,
     pub permit_filter_id: u64,
 }
@@ -185,13 +186,18 @@ pub struct AnalysisReport {
 pub fn analyze_filters(filters: &[FilterOutput], scope: Option<String>) -> AnalysisReport {
     let mut conflicts: Vec<Conflict> = Vec::new();
 
-    let mut by_app: std::collections::BTreeMap<Option<String>, Vec<&FilterOutput>> =
+    // Conflicts only make sense between filters that can apply to the same
+    // traffic: same application and same layer (direction/address family).
+    let mut by_app_layer: std::collections::BTreeMap<(Option<String>, String), Vec<&FilterOutput>> =
         std::collections::BTreeMap::new();
     for f in filters {
-        by_app.entry(f.app_path.clone()).or_default().push(f);
+        by_app_layer
+            .entry((f.app_path.clone(), f.layer.clone()))
+            .or_default()
+            .push(f);
     }
 
-    for (app_path, group) in by_app {
+    for ((app_path, layer), group) in by_app_layer {
         let blocks: Vec<&FilterOutput> = group
             .iter()
             .filter(|f| f.action.eq_ignore_ascii_case("Block"))
@@ -205,6 +211,7 @@ pub fn analyze_filters(filters: &[FilterOutput], scope: Option<String>) -> Analy
         if !blocks.is_empty() && !permits.is_empty() {
             conflicts.push(Conflict {
                 app_path: app_path.clone(),
+                layer,
                 block_filter_id: blocks[0].filter_id,
                 permit_filter_id: permits[0].filter_id,
             });
@@ -401,6 +408,38 @@ mod tests {
         assert_eq!(report.conflicts[0].block_filter_id, 10);
         assert_eq!(report.conflicts[0].permit_filter_id, 11);
         assert_eq!(report.permissiveness_percent, 50.0);
+    }
+
+    #[test]
+    fn test_analyze_filters_no_conflict_across_different_layers() {
+        let filters = vec![
+            FilterOutput {
+                filter_id: 20,
+                name: "Block".to_string(),
+                description: String::new(),
+                layer: "ALE_AUTH_CONNECT_V4".to_string(),
+                direction: Some("outbound".to_string()),
+                action: "Block".to_string(),
+                weight: 6000000,
+                app_path: Some("C:\\app.exe".to_string()),
+                num_conditions: 1,
+                provider_key: None,
+            },
+            FilterOutput {
+                filter_id: 21,
+                name: "Permit".to_string(),
+                description: String::new(),
+                layer: "ALE_AUTH_RECV_ACCEPT_V4".to_string(),
+                direction: Some("inbound".to_string()),
+                action: "Permit".to_string(),
+                weight: 5000,
+                app_path: Some("C:\\app.exe".to_string()),
+                num_conditions: 1,
+                provider_key: None,
+            },
+        ];
+        let report = analyze_filters(&filters, Some("C:\\app.exe".to_string()));
+        assert!(report.conflicts.is_empty());
     }
 
     #[test]

@@ -67,6 +67,10 @@ async fn run_stdio(engine: WfpEngine) -> Result<()> {
 }
 
 async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+    use axum::middleware::{self, Next};
+    use axum::response::IntoResponse;
     use axum::Router;
     use rmcp::transport::streamable_http_server::{
         session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
@@ -97,7 +101,30 @@ async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
         config,
     );
 
-    let app = Router::new().route_service("/mcp", service);
+    let api_key = std::env::var("WFP_MCP_API_KEY").unwrap_or_default();
+    let app = Router::new()
+        .route_service("/mcp", service)
+        .layer(middleware::from_fn(move |req: Request, next: Next| {
+            let api_key = api_key.clone();
+            async move {
+                let authorized = req
+                    .headers()
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.strip_prefix("Bearer "))
+                    .map(|s| !s.is_empty() && s == api_key)
+                    .unwrap_or(false);
+                if authorized {
+                    next.run(req).await
+                } else {
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        "Unauthorized: missing or invalid Bearer token",
+                    )
+                        .into_response()
+                }
+            }
+        }));
 
     let addr = format!("127.0.0.1:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
