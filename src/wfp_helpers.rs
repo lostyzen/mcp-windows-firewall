@@ -1,10 +1,11 @@
-use serde::Serialize;
+use rmcp::schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 use windows::core::GUID;
 use windows_wfp::constants::*;
 use windows_wfp::{FilterAction, FilterInfo, NetworkEvent};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilterOutput {
     pub filter_id: u64,
     pub name: String,

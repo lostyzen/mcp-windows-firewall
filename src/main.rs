@@ -12,7 +12,10 @@ use tracing::info;
 use windows_wfp::engine::WfpEngine;
 
 #[derive(Parser)]
-#[command(name = "mcp-windows-firewall", about = "MCP server for Windows Firewall (WFP)")]
+#[command(
+    name = "mcp-windows-firewall",
+    about = "MCP server for Windows Firewall (WFP)"
+)]
 struct Cli {
     /// Transport mode: "stdio" or "http"
     #[arg(long, default_value = "stdio")]
@@ -39,9 +42,7 @@ async fn main() -> Result<()> {
     info!("Starting mcp-windows-firewall server");
 
     let engine = WfpEngine::new().map_err(|e| {
-        anyhow::anyhow!(
-            "Failed to open WFP engine session (are you running as admin?): {e}"
-        )
+        anyhow::anyhow!("Failed to open WFP engine session (are you running as admin?): {e}")
     })?;
 
     info!("WFP engine session opened");

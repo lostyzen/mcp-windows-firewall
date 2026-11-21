@@ -5,14 +5,21 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Content, ErrorData as McpError, ServerCapabilities, ServerInfo};
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use serde_json::json;
-use windows_wfp::{FilterEnumerator, WfpEngine, WfpEventSubscription};
+use windows_wfp::{
+    Action, Direction, FilterBuilder, FilterEnumerator, FilterRule, FilterWeight, WfpEngine,
+    WfpEventSubscription,
+};
 
+use crate::tools::add_filter::{build_rule, AddFilterParams};
 use crate::tools::analyze_rules::AnalyzeRulesParams;
+use crate::tools::backup_rules::BackupRulesParams;
 use crate::tools::count_filters::CountFiltersParams;
 use crate::tools::get_app_filters::GetAppFiltersParams;
 use crate::tools::get_filter_by_id::GetFilterByIdParams;
 use crate::tools::list_filters::ListFiltersParams;
 use crate::tools::monitor_events::MonitorEventsParams;
+use crate::tools::remove_filter::{validate_filter_id, RemoveFilterParams};
+use crate::tools::restore_rules::RestoreRulesParams;
 use crate::wfp_helpers::{
     analyze_filters, filter_info_to_output, matches_action, matches_app_path, matches_direction,
     network_event_to_output, MonitorEventOutput,
@@ -33,7 +40,8 @@ impl ServerHandler for FirewallServer {
                  and get_app_filters to find rules for a specific application. \
                  Use get_filter_by_id to retrieve details for a specific filter by its ID. \
                  Use monitor_events to stream WFP network events (drops/allows) in real time. \
-                 Use analyze_rules to analyze the ruleset for redundancy, conflicts, and permissiveness.",
+                 Use analyze_rules to analyze the ruleset for redundancy, conflicts, and permissiveness. \
+                 Use add_filter and remove_filter to manage firewall rules, and backup_rules / restore_rules to snapshot and restore the configuration.",
         )
     }
 }
@@ -238,6 +246,126 @@ impl FirewallServer {
             McpError::internal_error(format!("JSON serialization error: {e}"), None)
         })?;
 
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(description = "Add a new WFP firewall filter rule")]
+    async fn add_filter(
+        &self,
+        Parameters(params): Parameters<AddFilterParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let rule = build_rule(&params)
+            .map_err(|e| McpError::internal_error(format!("Invalid filter rule: {e}"), None))?;
+
+        let engine = self.engine.lock().map_err(|e| {
+            McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+        })?;
+        let filter_id = FilterBuilder::add_filter(&engine, &rule)
+            .map_err(|e| McpError::internal_error(format!("Failed to add filter: {e}"), None))?;
+
+        let json = serde_json::to_string_pretty(&serde_json::json!({
+            "filter_id": filter_id,
+            "status": "added",
+        }))
+        .map_err(|e| McpError::internal_error(format!("JSON serialization error: {e}"), None))?;
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(description = "Remove an existing WFP firewall filter by ID")]
+    async fn remove_filter(
+        &self,
+        Parameters(params): Parameters<RemoveFilterParams>,
+    ) -> Result<CallToolResult, McpError> {
+        validate_filter_id(params.filter_id)
+            .map_err(|e| McpError::internal_error(format!("Invalid filter ID: {e}"), None))?;
+        let engine = self.engine.lock().map_err(|e| {
+            McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+        })?;
+        FilterBuilder::delete_filter(&engine, params.filter_id)
+            .map_err(|e| McpError::internal_error(format!("Failed to delete filter: {e}"), None))?;
+        let json = serde_json::to_string_pretty(&serde_json::json!({
+            "filter_id": params.filter_id,
+            "status": "removed",
+        }))
+        .map_err(|e| McpError::internal_error(format!("JSON serialization error: {e}"), None))?;
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(description = "Back up active WFP firewall filters to JSON")]
+    async fn backup_rules(
+        &self,
+        Parameters(params): Parameters<BackupRulesParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let filters = {
+            let engine = self.engine.lock().map_err(|e| {
+                McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+            })?;
+            let all = FilterEnumerator::all(&engine).map_err(|e| {
+                McpError::internal_error(format!("Failed to enumerate filters: {e}"), None)
+            })?;
+            if let Some(ref path) = params.app_path {
+                all.iter()
+                    .filter(|f| matches_app_path(f, path))
+                    .map(filter_info_to_output)
+                    .collect::<Vec<_>>()
+            } else {
+                all.iter().map(filter_info_to_output).collect::<Vec<_>>()
+            }
+        };
+
+        let json = serde_json::to_string_pretty(&filters).map_err(|e| {
+            McpError::internal_error(format!("JSON serialization error: {e}"), None)
+        })?;
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(description = "Restore WFP firewall filters from a backup")]
+    async fn restore_rules(
+        &self,
+        Parameters(params): Parameters<RestoreRulesParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut added = 0u32;
+        for f in &params.filters {
+            let direction = if f.direction.as_deref() == Some("inbound") {
+                Direction::Inbound
+            } else if f.direction.as_deref() == Some("outbound") {
+                Direction::Outbound
+            } else {
+                continue;
+            };
+            let action = if f.action.eq_ignore_ascii_case("block") {
+                Action::Block
+            } else if f.action.eq_ignore_ascii_case("permit") {
+                Action::Permit
+            } else {
+                continue;
+            };
+            let weight = if f.weight >= FilterWeight::UserBlock.value() {
+                FilterWeight::UserBlock
+            } else if f.weight >= FilterWeight::UserPermit.value() {
+                FilterWeight::UserPermit
+            } else if f.weight >= FilterWeight::DefaultPermit.value() {
+                FilterWeight::DefaultPermit
+            } else {
+                FilterWeight::DefaultBlock
+            };
+            let mut rule = FilterRule::new(f.name.clone(), direction, action).with_weight(weight);
+            if let Some(ref path) = f.app_path {
+                rule = rule.with_app_path(path.clone());
+            }
+            let engine = self.engine.lock().map_err(|e| {
+                McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+            })?;
+            if FilterBuilder::add_filter(&engine, &rule).is_ok() {
+                added += 1;
+            }
+        }
+
+        let json = serde_json::to_string_pretty(&serde_json::json!({
+            "restored": added,
+            "total": params.filters.len(),
+        }))
+        .map_err(|e| McpError::internal_error(format!("JSON serialization error: {e}"), None))?;
         Ok(CallToolResult::success(vec![Content::text(json)]))
     }
 }
