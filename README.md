@@ -11,6 +11,7 @@ Built in Rust with [`windows-wfp`](https://crates.io/crates/windows-wfp) and the
 - **get_app_filters** — Get all WFP filters associated with a specific application
 - **get_filter_by_id** — Get details of a specific WFP filter by its ID
 - **monitor_events** — Monitor WFP network events (drops/allows) for a given duration
+- **analyze_rules** — Analyze the WFP ruleset for redundancy, conflicts, and permissiveness
 
 ## Requirements
 

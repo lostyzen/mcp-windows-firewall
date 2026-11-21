@@ -7,13 +7,14 @@ use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use serde_json::json;
 use windows_wfp::{FilterEnumerator, WfpEngine, WfpEventSubscription};
 
+use crate::tools::analyze_rules::AnalyzeRulesParams;
 use crate::tools::count_filters::CountFiltersParams;
 use crate::tools::get_app_filters::GetAppFiltersParams;
 use crate::tools::get_filter_by_id::GetFilterByIdParams;
 use crate::tools::list_filters::ListFiltersParams;
 use crate::tools::monitor_events::MonitorEventsParams;
 use crate::wfp_helpers::{
-    filter_info_to_output, matches_action, matches_app_path, matches_direction,
+    analyze_filters, filter_info_to_output, matches_action, matches_app_path, matches_direction,
     network_event_to_output, MonitorEventOutput,
 };
 
@@ -31,7 +32,8 @@ impl ServerHandler for FirewallServer {
                  Use list_filters to browse rules, count_filters for a quick count, \
                  and get_app_filters to find rules for a specific application. \
                  Use get_filter_by_id to retrieve details for a specific filter by its ID. \
-                 Use monitor_events to stream WFP network events (drops/allows) in real time.",
+                 Use monitor_events to stream WFP network events (drops/allows) in real time. \
+                 Use analyze_rules to analyze the ruleset for redundancy, conflicts, and permissiveness.",
         )
     }
 }
@@ -200,6 +202,39 @@ impl FirewallServer {
         };
 
         let json = serde_json::to_string_pretty(&events).map_err(|e| {
+            McpError::internal_error(format!("JSON serialization error: {e}"), None)
+        })?;
+
+        Ok(CallToolResult::success(vec![Content::text(json)]))
+    }
+
+    #[tool(
+        description = "Analyze WFP firewall ruleset for redundancy, conflicts, and permissiveness"
+    )]
+    async fn analyze_rules(
+        &self,
+        Parameters(params): Parameters<AnalyzeRulesParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let filters = {
+            let engine = self.engine.lock().map_err(|e| {
+                McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
+            })?;
+            let all = FilterEnumerator::all(&engine).map_err(|e| {
+                McpError::internal_error(format!("Failed to enumerate filters: {e}"), None)
+            })?;
+            if let Some(ref path) = params.app_path {
+                all.iter()
+                    .filter(|f| matches_app_path(f, path))
+                    .map(filter_info_to_output)
+                    .collect::<Vec<_>>()
+            } else {
+                all.iter().map(filter_info_to_output).collect::<Vec<_>>()
+            }
+        };
+
+        let report = analyze_filters(&filters, params.app_path.clone());
+
+        let json = serde_json::to_string_pretty(&report).map_err(|e| {
             McpError::internal_error(format!("JSON serialization error: {e}"), None)
         })?;
 

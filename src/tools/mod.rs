@@ -1,3 +1,4 @@
+pub mod analyze_rules;
 pub mod count_filters;
 pub mod get_app_filters;
 pub mod get_filter_by_id;

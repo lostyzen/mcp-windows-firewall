@@ -164,6 +164,80 @@ pub fn network_event_to_output(event: &NetworkEvent) -> MonitorEventOutput {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct Conflict {
+    pub app_path: Option<String>,
+    pub block_filter_id: u64,
+    pub permit_filter_id: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AnalysisReport {
+    pub scope: Option<String>,
+    pub total_filters: usize,
+    pub block_count: usize,
+    pub permit_count: usize,
+    pub conflicts: Vec<Conflict>,
+    pub permissiveness_percent: f64,
+}
+
+pub fn analyze_filters(filters: &[FilterOutput], scope: Option<String>) -> AnalysisReport {
+    let mut conflicts: Vec<Conflict> = Vec::new();
+
+    let mut by_app: std::collections::BTreeMap<Option<String>, Vec<&FilterOutput>> =
+        std::collections::BTreeMap::new();
+    for f in filters {
+        by_app.entry(f.app_path.clone()).or_default().push(f);
+    }
+
+    for (app_path, group) in by_app {
+        let blocks: Vec<&FilterOutput> = group
+            .iter()
+            .filter(|f| f.action.eq_ignore_ascii_case("Block"))
+            .copied()
+            .collect();
+        let permits: Vec<&FilterOutput> = group
+            .iter()
+            .filter(|f| f.action.eq_ignore_ascii_case("Permit"))
+            .copied()
+            .collect();
+        if !blocks.is_empty() && !permits.is_empty() {
+            conflicts.push(Conflict {
+                app_path: app_path.clone(),
+                block_filter_id: blocks[0].filter_id,
+                permit_filter_id: permits[0].filter_id,
+            });
+        }
+    }
+
+    let mut block_count = 0usize;
+    let mut permit_count = 0usize;
+    for f in filters {
+        if f.action.eq_ignore_ascii_case("Block") {
+            block_count += 1;
+        } else if f.action.eq_ignore_ascii_case("Permit") {
+            permit_count += 1;
+        }
+    }
+
+    let total_filters = filters.len();
+    let actionable = block_count + permit_count;
+    let permissiveness_percent = if actionable == 0 {
+        0.0
+    } else {
+        (permit_count as f64 / actionable as f64) * 100.0
+    };
+
+    AnalysisReport {
+        scope,
+        total_filters,
+        block_count,
+        permit_count,
+        conflicts,
+        permissiveness_percent,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +319,105 @@ mod tests {
         assert_eq!(output.event_type, "CapabilityDrop");
         assert!(output.local_addr.is_some());
         assert_eq!(output.filter_id, Some(7));
+    }
+
+    #[test]
+    fn test_analyze_filters_all_permits_is_maximal() {
+        let filters = vec![FilterOutput {
+            filter_id: 1,
+            name: "Permit all".to_string(),
+            description: String::new(),
+            layer: "ALE_AUTH_CONNECT_V4".to_string(),
+            direction: Some("outbound".to_string()),
+            action: "Permit".to_string(),
+            weight: 5000,
+            app_path: Some("C:\\app.exe".to_string()),
+            num_conditions: 1,
+            provider_key: None,
+        }];
+        let report = analyze_filters(&filters, Some("C:\\app.exe".to_string()));
+        assert_eq!(report.total_filters, 1);
+        assert_eq!(report.permit_count, 1);
+        assert_eq!(report.block_count, 0);
+        assert_eq!(report.permissiveness_percent, 100.0);
+        assert!(report.conflicts.is_empty());
+    }
+
+    #[test]
+    fn test_analyze_filters_all_blocks_is_zero_permissivity() {
+        let filters = vec![FilterOutput {
+            filter_id: 2,
+            name: "Block all".to_string(),
+            description: String::new(),
+            layer: "ALE_AUTH_LISTEN_V4".to_string(),
+            direction: Some("inbound".to_string()),
+            action: "Block".to_string(),
+            weight: 9000000,
+            app_path: Some("C:\\app.exe".to_string()),
+            num_conditions: 1,
+            provider_key: None,
+        }];
+        let report = analyze_filters(&filters, Some("C:\\app.exe".to_string()));
+        assert_eq!(report.total_filters, 1);
+        assert_eq!(report.block_count, 1);
+        assert_eq!(report.permit_count, 0);
+        assert_eq!(report.permissiveness_percent, 0.0);
+    }
+
+    #[test]
+    fn test_analyze_filters_detects_conflict_block_plus_permit() {
+        let filters = vec![
+            FilterOutput {
+                filter_id: 10,
+                name: "Block".to_string(),
+                description: String::new(),
+                layer: "ALE_AUTH_CONNECT_V4".to_string(),
+                direction: Some("outbound".to_string()),
+                action: "Block".to_string(),
+                weight: 6000000,
+                app_path: Some("C:\\app.exe".to_string()),
+                num_conditions: 1,
+                provider_key: None,
+            },
+            FilterOutput {
+                filter_id: 11,
+                name: "Permit".to_string(),
+                description: String::new(),
+                layer: "ALE_AUTH_CONNECT_V4".to_string(),
+                direction: Some("outbound".to_string()),
+                action: "Permit".to_string(),
+                weight: 5000,
+                app_path: Some("C:\\app.exe".to_string()),
+                num_conditions: 1,
+                provider_key: None,
+            },
+        ];
+        let report = analyze_filters(&filters, Some("C:\\app.exe".to_string()));
+        assert_eq!(report.total_filters, 2);
+        assert_eq!(report.block_count, 1);
+        assert_eq!(report.permit_count, 1);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].block_filter_id, 10);
+        assert_eq!(report.conflicts[0].permit_filter_id, 11);
+        assert_eq!(report.permissiveness_percent, 50.0);
+    }
+
+    #[test]
+    fn test_analyze_filters_no_conflict_when_only_permits() {
+        let filters = vec![FilterOutput {
+            filter_id: 12,
+            name: "Permit".to_string(),
+            description: String::new(),
+            layer: "ALE_AUTH_LISTEN_V4".to_string(),
+            direction: Some("inbound".to_string()),
+            action: "Permit".to_string(),
+            weight: 5000,
+            app_path: Some("C:\\app.exe".to_string()),
+            num_conditions: 1,
+            provider_key: None,
+        }];
+        let report = analyze_filters(&filters, Some("C:\\app.exe".to_string()));
+        assert!(report.conflicts.is_empty());
+        assert_eq!(report.permit_count, 1);
     }
 }
