@@ -21,7 +21,7 @@ Built in Rust with [`windows-wfp`](https://crates.io/crates/windows-wfp) and the
 
 - Windows 10/11
 - Administrator privileges (WFP requires elevated access)
-- Rust 1.75+
+- Rust 1.88+
 
 ## Build
 
