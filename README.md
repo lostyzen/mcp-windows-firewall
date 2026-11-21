@@ -12,6 +12,10 @@ Built in Rust with [`windows-wfp`](https://crates.io/crates/windows-wfp) and the
 - **get_filter_by_id** — Get details of a specific WFP filter by its ID
 - **monitor_events** — Monitor WFP network events (drops/allows) for a given duration
 - **analyze_rules** — Analyze the WFP ruleset for redundancy, conflicts, and permissiveness
+- **add_filter** — Add a new WFP firewall filter rule (direction, action, app path, CIDRs, ports, protocol, weight)
+- **remove_filter** — Remove an existing WFP filter by ID
+- **backup_rules** — Back up active WFP filters to JSON (optional app-scoped filter)
+- **restore_rules** — Restore WFP filters from a JSON backup
 
 ## Requirements
 
