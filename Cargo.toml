@@ -1,0 +1,22 @@
+[package]
+name = "mcp-windows-firewall"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "MCP server exposing the Windows Filtering Platform (WFP) firewall to AI assistants"
+license = "GPL-2.0"
+
+[dependencies]
+windows-wfp = "0.2.1"
+rmcp = { version = "1.2", features = ["server", "transport-io", "transport-streamable-http-server"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1.0.102"
+windows = "0.58"
+clap = { version = "4", features = ["derive"] }
+axum = "0.8"
+tokio-util = "0.7"
