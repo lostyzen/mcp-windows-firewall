@@ -272,7 +272,7 @@ impl FirewallServer {
             McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
         })?;
         let filter_id = FilterBuilder::add_filter(&engine, &rule)
-            .map_err(|e| McpError::internal_error(format!("Failed to add filter: {e}"), None))?;
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         let json = serde_json::to_string_pretty(&serde_json::json!({
             "filter_id": filter_id,
@@ -293,7 +293,7 @@ impl FirewallServer {
             McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
         })?;
         FilterBuilder::delete_filter(&engine, params.filter_id)
-            .map_err(|e| McpError::internal_error(format!("Failed to delete filter: {e}"), None))?;
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let json = serde_json::to_string_pretty(&serde_json::json!({
             "filter_id": params.filter_id,
             "status": "removed",
