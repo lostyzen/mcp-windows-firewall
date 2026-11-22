@@ -29,6 +29,7 @@ stdio only — no network exposure. The MCP client spawns the server as a child 
 ## Key design decisions
 
 - **WfpEngine** is wrapped in `Arc<Mutex<>>` because it is `Send` but `!Sync`
+- **WfpEngine** must be initialized via `windows_wfp::initialize_wfp` (registers the WFP provider + sublayer) before any filter add/delete operation can succeed
 - **Tracing** goes to stderr to keep stdout clean for MCP protocol traffic
 - **Filtering** is done in-memory after WFP enumeration (WFP API doesn't support query filters)
 - **Layer GUIDs** are resolved to human-readable names using a static mapping from `windows-wfp` constants

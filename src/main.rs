@@ -9,7 +9,7 @@ use clap::Parser;
 use rmcp::ServiceExt;
 use server::FirewallServer;
 use tracing::info;
-use windows_wfp::engine::WfpEngine;
+use windows_wfp::{initialize_wfp, WfpEngine};
 
 #[derive(Parser)]
 #[command(
@@ -45,7 +45,12 @@ async fn main() -> Result<()> {
         anyhow::anyhow!("Failed to open WFP engine session (are you running as admin?): {e}")
     })?;
 
+    initialize_wfp(&engine).map_err(|e| {
+        anyhow::anyhow!("Failed to initialize WFP provider/sublayer (are you running as admin?): {e}")
+    })?;
+
     info!("WFP engine session opened");
+    info!("WFP provider and sublayer registered");
 
     match cli.transport.as_str() {
         "stdio" => run_stdio(engine).await,
@@ -93,6 +98,12 @@ async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
                 std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
                     format!("Failed to open WFP engine: {e}"),
+                )
+            })?;
+            initialize_wfp(&new_engine).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("Failed to initialize WFP provider/sublayer: {e}"),
                 )
             })?;
             Ok(FirewallServer::new(new_engine))
