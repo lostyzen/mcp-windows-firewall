@@ -9,7 +9,7 @@ use clap::Parser;
 use rmcp::ServiceExt;
 use server::FirewallServer;
 use tracing::info;
-use windows_wfp::engine::WfpEngine;
+use windows_wfp::{initialize_wfp, WfpEngine};
 
 #[derive(Parser)]
 #[command(
@@ -45,7 +45,14 @@ async fn main() -> Result<()> {
         anyhow::anyhow!("Failed to open WFP engine session (are you running as admin?): {e}")
     })?;
 
+    initialize_wfp(&engine).map_err(|e| {
+        anyhow::anyhow!(
+            "Failed to initialize WFP provider/sublayer (are you running as admin?): {e}"
+        )
+    })?;
+
     info!("WFP engine session opened");
+    info!("WFP provider and sublayer registered");
 
     match cli.transport.as_str() {
         "stdio" => run_stdio(engine).await,
@@ -77,7 +84,11 @@ async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
     };
     use tokio_util::sync::CancellationToken;
 
-    drop(engine); // Each HTTP session opens its own WfpEngine
+    // A single long-lived engine session is shared by all HTTP requests. The WFP session is
+    // dynamic: objects it owns (provider, sublayer, filters added by add_filter) live only as
+    // long as the session. A per-request engine would drop added filters as soon as the request
+    // ends.
+    let shared_server = FirewallServer::new(engine);
     let ct = CancellationToken::new();
 
     let config = StreamableHttpServerConfig {
@@ -88,15 +99,7 @@ async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
     };
 
     let service = StreamableHttpService::new(
-        move || {
-            let new_engine = WfpEngine::new().map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("Failed to open WFP engine: {e}"),
-                )
-            })?;
-            Ok(FirewallServer::new(new_engine))
-        },
+        move || Ok(shared_server.clone()),
         Arc::new(LocalSessionManager::default()),
         config,
     );
