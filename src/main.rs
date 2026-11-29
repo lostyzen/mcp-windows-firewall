@@ -46,7 +46,9 @@ async fn main() -> Result<()> {
     })?;
 
     initialize_wfp(&engine).map_err(|e| {
-        anyhow::anyhow!("Failed to initialize WFP provider/sublayer (are you running as admin?): {e}")
+        anyhow::anyhow!(
+            "Failed to initialize WFP provider/sublayer (are you running as admin?): {e}"
+        )
     })?;
 
     info!("WFP engine session opened");

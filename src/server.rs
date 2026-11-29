@@ -191,13 +191,8 @@ impl FirewallServer {
 
         let events =
             tokio::task::spawn_blocking(move || -> Result<Vec<MonitorEventOutput>, McpError> {
-                let engine = WfpEngine::new().map_err(|e| {
-                    McpError::internal_error(
-                        format!("Failed to open WFP engine session: {e}"),
-                        None,
-                    )
-                })?;
-                let subscription = WfpEventSubscription::new(&engine).map_err(|e| {
+                // The subscription owns its own dedicated WFP session
+                let subscription = WfpEventSubscription::new().map_err(|e| {
                     McpError::internal_error(
                         format!("Failed to subscribe to WFP events: {e}"),
                         None,
@@ -260,7 +255,9 @@ impl FirewallServer {
         Ok(CallToolResult::success(vec![Content::text(json)]))
     }
 
-    #[tool(description = "Add a new WFP firewall filter rule")]
+    #[tool(
+        description = "Add a new WFP firewall filter rule. A rule without an IP condition is installed on both the IPv4 and IPv6 layers, so the response lists every created filter ID (remove each one with remove_filter)"
+    )]
     async fn add_filter(
         &self,
         Parameters(params): Parameters<AddFilterParams>,
@@ -271,11 +268,11 @@ impl FirewallServer {
         let engine = self.engine.lock().map_err(|e| {
             McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
         })?;
-        let filter_id = FilterBuilder::add_filter(&engine, &rule)
+        let handle = FilterBuilder::add_filter(&engine, &rule)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         let json = serde_json::to_string_pretty(&serde_json::json!({
-            "filter_id": filter_id,
+            "filter_ids": handle.ids(),
             "status": "added",
         }))
         .map_err(|e| McpError::internal_error(format!("JSON serialization error: {e}"), None))?;
@@ -292,7 +289,7 @@ impl FirewallServer {
         let engine = self.engine.lock().map_err(|e| {
             McpError::internal_error(format!("Failed to lock WFP engine: {e}"), None)
         })?;
-        FilterBuilder::delete_filter(&engine, params.filter_id)
+        FilterBuilder::delete_filter_by_id(&engine, params.filter_id)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let json = serde_json::to_string_pretty(&serde_json::json!({
             "filter_id": params.filter_id,

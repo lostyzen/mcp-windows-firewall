@@ -7,7 +7,7 @@ description = "MCP server exposing the Windows Filtering Platform (WFP) firewall
 license = "GPL-2.0"
 
 [dependencies]
-windows-wfp = "0.2.2"
+windows-wfp = "0.3.0"
 rmcp = { version = "1.2", features = ["server", "transport-io", "transport-streamable-http-server"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }

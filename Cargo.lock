@@ -1605,9 +1605,9 @@ dependencies = [
 
 [[package]]
 name = "windows-wfp"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81c263424623a26b62cf61236310efcd90833cfa5b5685a08c64e8a60c2623bf"
+checksum = "9dce85735f90ea999816b3f9168dd7b9b93675124d3ca37aefe6c5659852537c"
 dependencies = [
  "thiserror",
  "windows",

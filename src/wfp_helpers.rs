@@ -24,11 +24,11 @@ pub struct MonitorEventOutput {
     pub timestamp_secs: u64,
     pub event_type: String,
     pub app_path: Option<String>,
-    pub protocol: u8,
+    pub protocol: Option<u8>,
     pub local_addr: Option<String>,
     pub remote_addr: Option<String>,
-    pub local_port: u16,
-    pub remote_port: u16,
+    pub local_port: Option<u16>,
+    pub remote_port: Option<u16>,
     pub filter_id: Option<u64>,
     pub layer_id: Option<u16>,
 }
@@ -258,11 +258,11 @@ mod tests {
             timestamp: SystemTime::UNIX_EPOCH,
             event_type,
             app_path: Some(PathBuf::from(r"C:\Program Files\App\app.exe")),
-            protocol: 6,
+            protocol: Some(6),
             local_addr: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
             remote_addr: Some(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
-            local_port: 51000,
-            remote_port: 443,
+            local_port: Some(51000),
+            remote_port: Some(443),
             filter_id: Some(42),
             layer_id: Some(1),
         }
@@ -274,9 +274,9 @@ mod tests {
         let output = network_event_to_output(&event);
 
         assert_eq!(output.event_type, "ClassifyDrop");
-        assert_eq!(output.protocol, 6);
-        assert_eq!(output.local_port, 51000);
-        assert_eq!(output.remote_port, 443);
+        assert_eq!(output.protocol, Some(6));
+        assert_eq!(output.local_port, Some(51000));
+        assert_eq!(output.remote_port, Some(443));
         assert_eq!(output.filter_id, Some(42));
         assert_eq!(output.layer_id, Some(1));
         assert_eq!(output.local_addr.as_deref(), Some("192.168.1.10"));
@@ -291,11 +291,11 @@ mod tests {
             timestamp: SystemTime::UNIX_EPOCH,
             event_type: NetworkEventType::ClassifyAllow,
             app_path: None,
-            protocol: 17,
+            protocol: None,
             local_addr: None,
             remote_addr: None,
-            local_port: 0,
-            remote_port: 0,
+            local_port: None,
+            remote_port: None,
             filter_id: None,
             layer_id: None,
         };
@@ -305,7 +305,10 @@ mod tests {
         assert!(output.app_path.is_none());
         assert!(output.filter_id.is_none());
         assert!(output.layer_id.is_none());
-        assert_eq!(output.protocol, 17);
+        // Fields WFP did not provide stay absent instead of being reported as 0
+        assert_eq!(output.protocol, None);
+        assert_eq!(output.local_port, None);
+        assert_eq!(output.remote_port, None);
     }
 
     #[test]
@@ -314,11 +317,11 @@ mod tests {
             timestamp: SystemTime::UNIX_EPOCH,
             event_type: NetworkEventType::CapabilityDrop,
             app_path: Some(PathBuf::from(r"C:\app.exe")),
-            protocol: 17,
+            protocol: Some(17),
             local_addr: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
             remote_addr: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
-            local_port: 0,
-            remote_port: 0,
+            local_port: Some(0),
+            remote_port: Some(0),
             filter_id: Some(7),
             layer_id: Some(3),
         };
