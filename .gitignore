@@ -21,5 +21,8 @@ Desktop.ini
 docs/internal/
 .claude/
 
+# Local cleanup scripts and the firewall exports they write
+scripts/
+
 # Environment
 .env
