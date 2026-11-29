@@ -82,7 +82,11 @@ async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
     };
     use tokio_util::sync::CancellationToken;
 
-    drop(engine); // Each HTTP session opens its own WfpEngine
+    // A single long-lived engine session is shared by all HTTP requests. The WFP session is
+    // dynamic: objects it owns (provider, sublayer, filters added by add_filter) live only as
+    // long as the session. A per-request engine would drop added filters as soon as the request
+    // ends.
+    let shared_server = FirewallServer::new(engine);
     let ct = CancellationToken::new();
 
     let config = StreamableHttpServerConfig {
@@ -93,21 +97,7 @@ async fn run_http(engine: WfpEngine, port: u16) -> Result<()> {
     };
 
     let service = StreamableHttpService::new(
-        move || {
-            let new_engine = WfpEngine::new().map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("Failed to open WFP engine: {e}"),
-                )
-            })?;
-            initialize_wfp(&new_engine).map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("Failed to initialize WFP provider/sublayer: {e}"),
-                )
-            })?;
-            Ok(FirewallServer::new(new_engine))
-        },
+        move || Ok(shared_server.clone()),
         Arc::new(LocalSessionManager::default()),
         config,
     );
