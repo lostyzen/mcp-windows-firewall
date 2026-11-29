@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 description = "MCP server exposing the Windows Filtering Platform (WFP) firewall to AI assistants"
-license = "GPL-2.0"
+license = "GPL-2.0-or-later"
 
 [dependencies]
 windows-wfp = "0.3.0"

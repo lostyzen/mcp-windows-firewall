@@ -4,7 +4,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets Claude and other AI assistants inspect, analyze and manage the Windows firewall at the **Windows Filtering Platform (WFP)** level, the kernel layer that Windows Defender Firewall, VPN clients and security software all build on. Written in Rust, single binary, no PowerShell in the loop.
 
-[![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/lostyzen/mcp-windows-firewall)](https://github.com/lostyzen/mcp-windows-firewall/releases)
 ![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
 ![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange)
@@ -137,4 +137,4 @@ Rust, built on the [`rmcp`](https://crates.io/crates/rmcp) MCP SDK and [`windows
 
 ## License
 
-[GPL-2.0](LICENSE)
+[GPL-2.0-or-later](LICENSE): version 2 of the GNU General Public License, or (at your option) any later version.
