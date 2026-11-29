@@ -34,12 +34,12 @@ pub struct FirewallServer {
 impl ServerHandler for FirewallServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Windows Firewall (WFP) read-only inspector. \
+            "Windows Firewall (WFP) inspector and manager. \
                  Use list_filters to browse rules, count_filters for a quick count, \
                  and get_app_filters to find rules for a specific application. \
                  Use get_filter_by_id to retrieve details for a specific filter by its ID. \
                  Use monitor_events to stream WFP network events (drops/allows) in real time. \
-                 Use analyze_rules to analyze the ruleset for redundancy, conflicts, and permissiveness. \
+                 Use analyze_rules to count Block and Permit filters, find Block/Permit conflicts and measure permissiveness. \
                  Use add_filter and remove_filter to manage firewall rules, and backup_rules / restore_rules to snapshot and restore the configuration.",
         )
     }
@@ -223,7 +223,7 @@ impl FirewallServer {
     }
 
     #[tool(
-        description = "Analyze WFP firewall ruleset for redundancy, conflicts, and permissiveness"
+        description = "Analyze the WFP firewall ruleset: Block and Permit counts, Block/Permit conflicts and a permissiveness score"
     )]
     async fn analyze_rules(
         &self,
